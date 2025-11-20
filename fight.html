@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Tiger vs. Rabbit: Dojo Battle</title>
+    <style>
+        /* --- CSS STYLES --- */
+        /* This section makes the game look good */
+
+        body {
+            margin: 0;
+            /* Flexbox helps center everything on the screen */
+            display: flex; 
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #202020; /* Dark outer background */
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            overflow: hidden; /* Prevents scrollbars */
+        }
+
+        /* The main container for our game area */
+        #game-container {
+            position: relative;
+            display: inline-block;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+        }
+
+        /* The User Interface (HP bars, Timer) overlay */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            padding: 20px;
+            box-sizing: border-box;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            pointer-events: none; /* Lets clicks pass through to canvas if needed */
+        }
+
+        /* Styling for the Health Bars */
+        .health-bar-container {
+            position: relative;
+            width: 40%;
+            height: 30px;
+            background-color: rgba(0, 0, 0, 0.5);
+            border: 2px solid white;
+            border-radius: 5px;
+        }
+
+        .health-bar {
+            position: absolute;
+            top: 0;
+            left: 0;
+            bottom: 0;
+            width: 100%; /* Starts full */
+            background: linear-gradient(90deg, #ff4d4d, #ff0000); /* Red gradient */
+            transition: width 0.3s ease; /* Smooth animation when damage is taken */
+        }
+
+        /* The background behind the health bar to show empty space */
+        .health-bar-bg {
+            background-color: #8a0000;
+            width: 100%;
+            height: 100%;
+        }
+
+        .player-name {
+            color: white;
+            font-weight: bold;
+            margin-bottom: 5px;
+            text-shadow: 1px 1px 2px black;
+        }
+
+        /* The Timer in the center */
+        #timer {
+            background-color: white;
+            width: 60px;
+            height: 60px;
+            border-radius: 50%; /* Makes it a circle */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 24px;
+            font-weight: bold;
+            border: 4px solid #333;
+            color: #333;
+        }
+
+        /* The visual Game Over screen */
+        #display-text {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            background-color: rgba(0,0,0,0.7);
+            font-size: 50px;
+            font-weight: bold;
+            /* Hidden by default */
+            display: none; 
+            z-index: 10;
+        }
+
+        button {
+            margin-top: 20px;
+            padding: 10px 20px;
+            font-size: 20px;
+            cursor: pointer;
+            background-color: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 5px;
+        }
+
+        button:hover {
+            background-color: #45a049;
+        }
+
+        /* Instructions at the bottom */
+        #controls-hint {
+            position: absolute;
+            bottom: 10px;
+            width: 100%;
+            text-align: center;
+            color: white;
+            font-size: 14px;
+            text-shadow: 1px 1px 2px black;
+            pointer-events: none;
+        }
+
+        canvas {
+            background: linear-gradient(to bottom, #87CEEB, #E0F7FA); /* Sky gradient */
+            display: block;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="ui-layer">
+            <div style="width: 45%;">
+                <div class="player-name">Player 1 (Tiger) <span id="p1-hp-text">100</span></div>
+                <div class="health-bar-container">
+                    <div class="health-bar-bg"></div>
+                    <div id="player1Health" class="health-bar"></div>
+                </div>
+                <div id="p1-cd" style="color:yellow; font-size:12px; height:15px;"></div>
+            </div>
+
+            <div id="timer">60</div>
+
+            <div style="width: 45%; text-align: right;">
+                <div class="player-name"><span id="p2-hp-text">100</span> Player 2 (Rabbit)</div>
+                <div class="health-bar-container" style="margin-left: auto;">
+                    <div class="health-bar-bg"></div>
+                    <div id="player2Health" class="health-bar"></div>
+                </div>
+                <div id="p2-cd" style="color:yellow; font-size:12px; height:15px;"></div>
+            </div>
+        </div>
+
+        <div id="display-text">
+            <span id="winnerText">Player 1 Wins!</span>
+            <button onclick="resetGame()">Play Again</button>
+        </div>
+
+        <div id="controls-hint">
+            <strong>P1:</strong> WASD to Move | <strong>F</strong> = Attack | <strong>G</strong> = Special (Cooldown)<br>
+            <strong>P2:</strong> Arrow Keys to Move | <strong>L</strong> = Attack | <strong>;</strong> = Special (Cooldown)
+        </div>
+
+        <canvas id="gameCanvas"></canvas>
+    </div>
+
+    <script>
+        /**
+         * --- JAVASCRIPT GAME LOGIC ---
+         * * SECTIONS:
+         * 1. Setup & Variables
+         * 2. Audio System
+         * 3. Classes (Sprite, Fighter)
+         * 4. Input Handling
+         * 5. Game Functions (Collision, Timer, Win Logic)
+         * 6. The Game Loop
+         */
+
+        // --- 1. SETUP & VARIABLES ---
+        
+        const canvas = document.querySelector('canvas');
+        // c is the "context" - the tool we use to draw on the canvas
+        const c = canvas.getContext('2d');
+
+        // Set canvas size (16:9 aspect ratio)
+        canvas.width = 1024;
+        canvas.height = 576;
+
+        // Apply gravity so characters fall down
+        const GRAVITY = 0.7;
+
+        // Game state variables
+        let gameTimer = 60;
+        let timerId;
+        let isGameOver = false;
+
+        // --- 2. AUDIO SYSTEM (Web Audio API) ---
+        // This creates simple beep sounds without needing external .mp3 files
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playSound(type) {
+            if (audioCtx.state === 'suspended') audioCtx.resume(); // Browser requires user interaction first
+            
+            const oscillator = audioCtx.createOscillator();
+            const gainNode = audioCtx.createGain();
+            
+            oscillator.connect(gainNode);
+            gainNode.connect(audioCtx.destination);
+
+            // Different sounds for different actions
+            if (type === 'attack') {
+                oscillator.type = 'triangle';
+                oscillator.frequency.setValueAtTime(150, audioCtx.currentTime);
+                oscillator.frequency.exponentialRampToValueAtTime(40, audioCtx.currentTime + 0.1);
+                gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            } else if (type === 'special') {
+                oscillator.type = 'square';
+                oscillator.frequency.setValueAtTime(300, audioCtx.currentTime);
+                oscillator.frequency.linearRampToValueAtTime(100, audioCtx.currentTime + 0.3);
+                gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+            } else if (type === 'hit') {
+                oscillator.type = 'sawtooth';
+                oscillator.frequency.setValueAtTime(100, audioCtx.currentTime);
+                gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+                gainNode.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+            } else if (type === 'win') {
+                oscillator.type = 'sine';
+                oscillator.frequency.setValueAtTime(400, audioCtx.currentTime);
+                oscillator.frequency.linearRampToValueAtTime(600, audioCtx.currentTime + 0.5);
+                gainNode.gain.setValueAtTime(0.2, audioCtx.currentTime);
+            }
+
+            oscillator.start();
+            oscillator.stop(audioCtx.currentTime + (type === 'win' ? 1.0 : 0.15));
+        }
+
+        // --- 3. CLASSES ---
+
+        // The Fighter class defines what a player looks like and how they move
+        class Fighter {
+            constructor({ position, velocity, color, offset, name }) {
+                this.position = position; // {x, y}
+                this.velocity = velocity; // {x, y} speed
+                this.width = 50;
+                this.height = 150;
+                this.lastKey = '';
+                
+                // Combat stats
+                this.color = color;
+                this.name = name;
+                this.health = 100;
+                
+                // Attack Box (the area that hits the enemy)
+                this.attackBox = {
+                    position: { x: this.position.x, y: this.position.y },
+                    offset: offset, // To adjust box direction based on facing
+                    width: 100,
+                    height: 50
+                };
+                
+                this.isAttacking = false;
+                
+                // Special Skill Logic
+                this.canUseSpecial = true;
+                this.specialCooldownTime = 3000; // 3 seconds
+                this.isUsingSpecial = false; // Visual effect trigger
+            }
+
+            // Draw the fighter on the canvas
+            draw() {
+                // 1. Draw the body
+                c.fillStyle = this.color;
+                c.fillRect(this.position.x, this.position.y, this.width, this.height);
+
+                // 2. Draw details based on character type
+                if (this.name === 'Tiger') {
+                    // Tiger stripes
+                    c.fillStyle = 'black';
+                    c.fillRect(this.position.x + 10, this.position.y + 20, 30, 5);
+                    c.fillRect(this.position.x + 10, this.position.y + 40, 30, 5);
+                } else {
+                    // Rabbit Ears (White tall rectangles)
+                    c.fillStyle = this.color; 
+                    c.fillRect(this.position.x + 5, this.position.y - 40, 10, 40); // Left ear
+                    c.fillRect(this.position.x + 35, this.position.y - 40, 10, 40); // Right ear
+                }
+
+                // 3. Visual effect if Special Skill is active
+                if (this.isUsingSpecial) {
+                    c.strokeStyle = 'yellow';
+                    c.lineWidth = 5;
+                    c.strokeRect(this.position.x - 5, this.position.y - 5, this.width + 10, this.height + 10);
+                    c.lineWidth = 1; // Reset
+                }
+
+                // 4. Draw Attack Box (Only for debugging/visual feedback when attacking)
+                if (this.isAttacking) {
+                    c.fillStyle = this.isUsingSpecial ? 'rgba(255, 255, 0, 0.5)' : 'rgba(255, 255, 255, 0.5)';
+                    c.fillRect(
+                        this.attackBox.position.x, 
+                        this.attackBox.position.y, 
+                        this.attackBox.width, 
+                        this.attackBox.height
+                    );
+                }
+            }
+
+            // Update position and physics every frame
+            update() {
+                this.draw();
+
+                // Update Attack Box position to follow player
+                this.attackBox.position.x = this.position.x + this.attackBox.offset.x;
+                this.attackBox.position.y = this.position.y + 10; // Slightly lower than head
+
+                // Move the player by velocity
+                this.position.x += this.velocity.x;
+                this.position.y += this.velocity.y;
+
+                // Gravity Logic
+                // If player is in the air, add gravity. If on ground, stop falling.
+                if (this.position.y + this.height + this.velocity.y >= canvas.height - 50) { // -50 creates a "floor"
+                    this.velocity.y = 0;
+                    this.position.y = canvas.height - 50 - this.height; // Snap to floor
+                } else {
+                    this.velocity.y += GRAVITY;
+                }
+
+                // Boundary Check (Don't go off screen)
+                if (this.position.x < 0) this.position.x = 0;
+                if (this.position.x + this.width > canvas.width) this.position.x = canvas.width - this.width;
+            }
+
+            attack(type) {
+                this.isAttacking = true;
+                
+                if (type === 'special') {
+                    // Special Attack Logic
+                    if (!this.canUseSpecial) return; // Exit if cooldown not ready
+                    
+                    this.isUsingSpecial = true;
+                    this.canUseSpecial = false;
+                    playSound('special');
+                    
+                    // Reset visual effect after short time
+                    setTimeout(() => { this.isUsingSpecial = false; }, 500);
+                    
+                    // Cooldown timer
+                    const cooldownLabel = this.name === 'Tiger' ? document.getElementById('p1-cd') : document.getElementById('p2-cd');
+                    cooldownLabel.innerText = "Special Cooling down...";
+                    
+                    setTimeout(() => {
+                        this.canUseSpecial = true;
+                        cooldownLabel.innerText = "";
+                    }, this.specialCooldownTime);
+
+                } else {
+                    // Normal Attack
+                    playSound('attack');
+                }
+
+                // Stop attacking after 100ms (a quick punch)
+                setTimeout(() => {
+                    this.isAttacking = false;
+                }, 100);
+            }
+        }
+
+        // --- CREATE PLAYERS ---
+        
+        const player1 = new Fighter({
+            position: { x: 100, y: 0 },
+            velocity: { x: 0, y: 0 },
+            color: '#FFA500', // Orange Tiger
+            offset: { x: 0, y: 0 },
+            name: 'Tiger'
+        });
+
+        const player2 = new Fighter({
+            position: { x: 800, y: 0 },
+            velocity: { x: 0, y: 0 },
+            color: '#FFC0CB', // Pink Rabbit
+            offset: { x: -50, y: 0 }, // Attack box points left
+            name: 'Rabbit'
+        });
+
+        // --- 4. INPUT HANDLING ---
+
+        const keys = {
+            a: { pressed: false },
+            d: { pressed: false },
+            ArrowLeft: { pressed: false },
+            ArrowRight: { pressed: false }
+        };
+
+        window.addEventListener('keydown', (event) => {
+            if (isGameOver) return;
+
+            switch (event.key) {
+                // Player 1 Controls
+                case 'd':
+                    keys.d.pressed = true;
+                    player1.lastKey = 'd';
+                    break;
+                case 'a':
+                    keys.a.pressed = true;
+                    player1.lastKey = 'a';
+                    break;
+                case 'w':
+                    // Only jump if on the ground
+                    if (player1.velocity.y === 0) player1.velocity.y = -20;
+                    break;
+                case 'f':
+                    player1.attack('normal');
+                    break;
+                case 'g':
+                    player1.attack('special');
+                    break;
+
+                // Player 2 Controls
+                case 'ArrowRight':
+                    keys.ArrowRight.pressed = true;
+                    player2.lastKey = 'ArrowRight';
+                    break;
+                case 'ArrowLeft':
+                    keys.ArrowLeft.pressed = true;
+                    player2.lastKey = 'ArrowLeft';
+                    break;
+                case 'ArrowUp':
+                    if (player2.velocity.y === 0) player2.velocity.y = -20;
+                    break;
+                case 'l': // Lowercase L
+                    player2.attack('normal');
+                    break;
+                case ';':
+                    player2.attack('special');
+                    break;
+            }
+        });
+
+        window.addEventListener('keyup', (event) => {
+            switch (event.key) {
+                case 'd': keys.d.pressed = false; break;
+                case 'a': keys.a.pressed = false; break;
+                case 'ArrowRight': keys.ArrowRight.pressed = false; break;
+                case 'ArrowLeft': keys.ArrowLeft.pressed = false; break;
+            }
+        });
+
+        // --- 5. GAME FUNCTIONS ---
+
+        // Detects if rectangle1 (Attack Box) hits rectangle2 (Enemy Body)
+        function rectangularCollision({ rectangle1, rectangle2 }) {
+            return (
+                rectangle1.attackBox.position.x + rectangle1.attackBox.width >= rectangle2.position.x &&
+                rectangle1.attackBox.position.x <= rectangle2.position.x + rectangle2.width &&
+                rectangle1.attackBox.position.y + rectangle1.attackBox.height >= rectangle2.position.y &&
+                rectangle1.attackBox.position.y <= rectangle2.position.y + rectangle2.height
+            );
+        }
+
+        function determineWinner({ player1, player2, timerId }) {
+            clearTimeout(timerId);
+            isGameOver = true;
+            playSound('win');
+            document.querySelector('#display-text').style.display = 'flex';
+            
+            if (player1.health === player2.health) {
+                document.querySelector('#winnerText').innerHTML = 'Tie Game!';
+            } else if (player1.health > player2.health) {
+                document.querySelector('#winnerText').innerHTML = 'Tiger Wins!';
+            } else if (player2.health > player1.health) {
+                document.querySelector('#winnerText').innerHTML = 'Rabbit Wins!';
+            }
+        }
+
+        function decreaseTimer() {
+            if (gameTimer > 0) {
+                timerId = setTimeout(decreaseTimer, 1000); // Call this function again in 1 sec
+                gameTimer--;
+                document.querySelector('#timer').innerHTML = gameTimer;
+            }
+
+            if (gameTimer === 0) {
+                determineWinner({ player1, player2, timerId });
+            }
+        }
+
+        // Start the timer
+        decreaseTimer();
+
+        function resetGame() {
+            // Reset HP
+            player1.health = 100;
+            player2.health = 100;
+            document.querySelector('#player1Health').style.width = '100%';
+            document.querySelector('#player2Health').style.width = '100%';
+            document.querySelector('#p1-hp-text').innerHTML = '100';
+            document.querySelector('#p2-hp-text').innerHTML = '100';
+
+            // Reset Position
+            player1.position.x = 100;
+            player1.position.y = 0;
+            player2.position.x = 800;
+            player2.position.y = 0;
+            
+            // Reset Timer & UI
+            gameTimer = 60;
+            document.querySelector('#timer').innerHTML = gameTimer;
+            document.querySelector('#display-text').style.display = 'none';
+            isGameOver = false;
+            
+            // Restart Timer Loop
+            clearTimeout(timerId);
+            decreaseTimer();
+        }
+
+        // --- 6. GAME LOOP ---
+
+        function animate() {
+            // Keep requesting frames (infinite loop while browser is open)
+            window.requestAnimationFrame(animate);
+            
+            // 1. Clear the screen (so objects don't leave trails)
+            c.fillStyle = 'rgba(255, 255, 255, 0.1)'; // Slight fade effect if desired, or just use clearRect
+            c.clearRect(0, 0, canvas.width, canvas.height);
+            
+            // Draw Floor (Grass)
+            c.fillStyle = '#2e8b57';
+            c.fillRect(0, canvas.height - 50, canvas.width, 50);
+
+            // 2. Movement Logic
+            player1.velocity.x = 0;
+            player2.velocity.x = 0;
+
+            // Player 1 Movement
+            if (keys.a.pressed && player1.lastKey === 'a') {
+                player1.velocity.x = -5;
+                player1.attackBox.offset.x = -50; // Face Left
+            } else if (keys.d.pressed && player1.lastKey === 'd') {
+                player1.velocity.x = 5;
+                player1.attackBox.offset.x = 0; // Face Right
+            }
+
+            // Player 2 Movement
+            if (keys.ArrowLeft.pressed && player2.lastKey === 'ArrowLeft') {
+                player2.velocity.x = -5;
+                player2.attackBox.offset.x = -50; // Face Left
+            } else if (keys.ArrowRight.pressed && player2.lastKey === 'ArrowRight') {
+                player2.velocity.x = 5;
+                player2.attackBox.offset.x = 0; // Face Right
+            }
+
+            // 3. Update Players (Physics & Drawing)
+            player1.update();
+            player2.update();
+
+            // 4. Collision Detection (Attack Hits)
+            
+            // -- Player 1 Attacking Player 2 --
+            if (
+                rectangularCollision({ rectangle1: player1, rectangle2: player2 }) &&
+                player1.isAttacking && !isGameOver
+            ) {
+                player1.isAttacking = false; // Reset attack immediately so it hits only once
+                
+                // Calculate Damage
+                const damage = player1.isUsingSpecial ? 25 : 10;
+                player2.health -= damage;
+                if(player2.health < 0) player2.health = 0;
+
+                // Update UI
+                document.querySelector('#player2Health').style.width = player2.health + '%';
+                document.querySelector('#p2-hp-text').innerHTML = player2.health;
+                playSound('hit');
+
+                // Optional: Knockback effect
+                player2.position.x += 20; 
+            }
+
+            // -- Player 2 Attacking Player 1 --
+            if (
+                rectangularCollision({ rectangle1: player2, rectangle2: player1 }) &&
+                player2.isAttacking && !isGameOver
+            ) {
+                player2.isAttacking = false;
+                
+                const damage = player2.isUsingSpecial ? 25 : 10;
+                player1.health -= damage;
+                if(player1.health < 0) player1.health = 0;
+
+                document.querySelector('#player1Health').style.width = player1.health + '%';
+                document.querySelector('#p1-hp-text').innerHTML = player1.health;
+                playSound('hit');
+
+                // Knockback
+                player1.position.x -= 20;
+            }
+
+            // 5. End Game Condition Check
+            if (player1.health <= 0 || player2.health <= 0) {
+                determineWinner({ player1, player2, timerId });
+            }
+        }
+
+        // Start the animation loop
+        animate();
+
+    </script>
+</body>
+</html>
